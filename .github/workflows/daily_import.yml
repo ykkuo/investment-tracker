@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '30 8 * * 1-5'   # 台灣時間 16:30，週一到週五
   workflow_dispatch:           # 允許手動觸發（測試用）
+    inputs:
+      ubot_dry_run:
+        description: '聯邦：只解析不寫入（檢查格式用，log 只有筆數）'
+        type: boolean
+        default: false
+      ubot_after:
+        description: '聯邦：補匯入，搜尋這天之後收到的對帳單（YYYY/MM/DD，空白＝最近 7 天）'
+        type: string
+        default: ''
 
 jobs:
   import:
@@ -34,7 +43,10 @@ jobs:
           printf '%s' "$GMAIL_CREDENTIALS" | base64 -d > credentials.json
           printf '%s' "$FIREBASE_SA"       | base64 -d > firebase_service_account.json
 
-      - name: 執行匯入
+      # 兩家券商各自一步，一家失敗不影響另一家；最後統一通知、再讓 job 顯示失敗
+      - name: 匯入新光證券
+        id: skis
+        continue-on-error: true
         env:
           # 腳本用 os.environ 讀取，不再用 regex 改寫原始碼
           PDF_PASSWORD: ${{ secrets.PDF_PASSWORD }}
@@ -43,21 +55,48 @@ jobs:
           set -o pipefail   # 讓 Python 失敗時整個步驟也失敗（否則 tee 會吃掉錯誤碼）
           python skis_auto_import.py --auto 2>&1 | tee import_output.txt
 
+      - name: 匯入聯邦證券（月對帳單）
+        id: ubot
+        continue-on-error: true
+        env:
+          PDF_PASSWORD: ${{ secrets.PDF_PASSWORD }}   # 與新光同一組密碼
+          FIREBASE_UID: ${{ secrets.FIREBASE_UID }}
+          UBOT_DRY_RUN: ${{ inputs.ubot_dry_run }}
+          UBOT_AFTER: ${{ inputs.ubot_after }}
+        run: |
+          set -o pipefail
+          ARGS="--auto"
+          if [ "$UBOT_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ -n "$UBOT_AFTER" ]; then ARGS="$ARGS --after $UBOT_AFTER"; fi
+          python ubot_auto_import.py $ARGS 2>&1 | tee ubot_output.txt
+
       # 隱私：repo 是公開的，不再上傳 CSV / log artifact（公開 repo 的 artifact 任何登入者都能下載）
 
-      - name: 通知成功
-        if: success()
+      - name: Telegram 通知
+        if: always()
+        env:
+          SKIS_OUTCOME: ${{ steps.skis.outcome }}
+          UBOT_OUTCOME: ${{ steps.ubot.outcome }}
         run: |
           # 統計、警告（⚠️）、無通知信（📭）都帶進 Telegram；多行以 %0A 換行
-          RESULT=$(grep -E "完成！|⚠️|📭" import_output.txt | sed ':a;N;$!ba;s/\n/%0A/g' || true)
-          RESULT=${RESULT:-執行完成}
+          section() {   # $1=名稱 $2=結果 $3=輸出檔 $4=要擷取的行
+            if [ "$2" = "success" ]; then
+              R=$(grep -E "$4" "$3" 2>/dev/null | sed ':a;N;$!ba;s/\n/%0A/g' || true)
+              echo "✅ $1%0A${R:-執行完成}"
+            else
+              echo "❌ $1 失敗，請至 GitHub Actions 查看 log"
+            fi
+          }
+          S=$(section "新光證券" "$SKIS_OUTCOME" import_output.txt "完成！|⚠️|📭")
+          U=$(section "聯邦證券" "$UBOT_OUTCOME" ubot_output.txt "聯邦")
+          MSG="自動匯入 $(date '+%Y-%m-%d')%0A${S}%0A%0A${U}"
+          if [ "$SKIS_OUTCOME" != "success" ] || [ "$UBOT_OUTCOME" != "success" ]; then
+            MSG="${MSG}%0Ahttps://github.com/${{ github.repository }}/actions"
+          fi
           curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
             -d chat_id="${{ secrets.TELEGRAM_CHAT_ID }}" \
-            -d text="✅ 新光證券自動匯入 $(date '+%Y-%m-%d')%0A${RESULT}"
+            -d text="$MSG" > /dev/null
 
-      - name: 通知失敗
-        if: failure()
-        run: |
-          curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
-            -d chat_id="${{ secrets.TELEGRAM_CHAT_ID }}" \
-            -d text="❌ 新光證券自動匯入失敗 $(date '+%Y-%m-%d')%0A請至 GitHub Actions 查看 log：https://github.com/${{ github.repository }}/actions"
+      - name: 任一家失敗時標記 job 失敗
+        if: steps.skis.outcome != 'success' || steps.ubot.outcome != 'success'
+        run: exit 1

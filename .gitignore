@@ -19,6 +19,7 @@ firebase_service_account.json
 # 自動匯入下載的對帳單 PDF 與輸出的 CSV
 skis_pdfs/
 skis_csv/
+ubot_pdfs/
 *.pdf
 # app 匯出的備份 CSV（檔名可能不同，統一排除）
 *.csv

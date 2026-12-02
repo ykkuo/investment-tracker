@@ -70,10 +70,11 @@ def resolve_year(mm, email_date):
     return email_date.year - 1 if int(mm) > email_date.month else email_date.year
 
 # ── 從 Gmail 下載 PDF 附件 ─────────────────────────
-def download_skis_pdfs(service):
-    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+def download_pdfs(service, query, download_dir):
+    """依 Gmail 搜尋條件下載 PDF 附件（新光、聯邦共用）"""
+    os.makedirs(download_dir, exist_ok=True)
     results = service.users().messages().list(
-        userId='me', q=SEARCH_QUERY, maxResults=20
+        userId='me', q=query, maxResults=20
     ).execute()
     messages = results.get('messages', [])
     downloaded = []   # [(檔案路徑, 收信日期, 信件 ID)]
@@ -95,12 +96,15 @@ def download_skis_pdfs(service):
             ).execute()
             data = base64.urlsafe_b64decode(att['data'])
             # 檔名加上信件 ID：不同信件的附件同名時才不會互相覆蓋、被重複解析
-            save_path = os.path.join(DOWNLOAD_DIR, f"{msg_meta['id']}_{filename}")
+            save_path = os.path.join(download_dir, f"{msg_meta['id']}_{filename}")
             with open(save_path, 'wb') as f:
                 f.write(data)
             detail(f'✅ 下載：{filename}（{email_date:%Y-%m-%d}）')
             downloaded.append((save_path, email_date, msg_meta['id']))
+    return downloaded
 
+def download_skis_pdfs(service):
+    downloaded = download_pdfs(service, SEARCH_QUERY, DOWNLOAD_DIR)
     if not downloaded:
         print('📭 近期沒有新光帳務通知信（非交易日屬正常）')
     return downloaded
