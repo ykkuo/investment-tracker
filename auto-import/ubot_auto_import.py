@@ -174,14 +174,16 @@ def main():
 
     all_records = []
     totals = {'no_text': 0, 'unparsed': 0, 'unmapped': 0, 'unknown_type': 0}
-    for pdf_path, _email_date, msg_id in pdfs:
+    per_pdf = []
+    for pdf_path, email_date, msg_id in pdfs:
         skis.detail(f'\n📄 解析：{pdf_path}')
         records, stats = parse_ubot_pdf(pdf_path, source=msg_id)
         all_records.extend(records)
+        per_pdf.append(f'{email_date:%m/%d} 收信 {len(records)} 筆')   # 只有日期與筆數，不含交易內容
         for k in totals:
             totals[k] += int(stats[k])
 
-    print(f'聯邦：{len(pdfs)} 份對帳單，解析出 {len(all_records)} 筆交易')
+    print(f'聯邦：{len(pdfs)} 份對帳單，解析出 {len(all_records)} 筆交易（{"、".join(per_pdf)}）')
     if totals['no_text']:
         print(f"⚠️ 聯邦：{totals['no_text']} 份 PDF 讀不到文字（密碼錯誤或變成圖片檔），請手動確認")
     if totals['unparsed']:
