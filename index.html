@@ -336,7 +336,7 @@ textarea.input{height:72px;resize:none}
             <button class="mf-btn" data-market="基金">📦 基金</button>
           </div>
         </div>
-        <div class="header-sub" id="header-sub"></div><div style="font-size:10px;color:var(--text3);margin-top:1px;opacity:0.6">v56c4</div>
+        <div class="header-sub" id="header-sub"></div><div style="font-size:10px;color:var(--text3);margin-top:1px;opacity:0.6">v56d1</div>
       </div>
       <button class="btn-icon" id="header-action-btn">＋</button>
     </div>
@@ -2916,10 +2916,20 @@ function renderDetail() {
       } else {
         var sellPnL=null;
         if (tx.type==='賣出'&&tx.shares) { var _txAvg=(avgAtSell[String(tx.id)]!==undefined?avgAtSell[String(tx.id)]:s.avg); var c=+(tx.shares)*_txAvg,pnl=+(tx.total)-c; sellPnL={c:c,pnl:pnl,pct:c>0?pnl/c:0}; }
+        // 買入/再投入：以目前現價比較該筆的差價與損益（總成本含手續費）
+        var buyCmp=null;
+        if ((tx.type==='買入'||tx.type==='再投入') && pr>0 && +tx.shares>0) {
+          var _diff=pr-(+tx.price||0), _bpnl=(+tx.shares)*pr-(+tx.total||0);
+          buyCmp={diff:_diff, dpct:+tx.price>0?_diff/(+tx.price):0, pnl:_bpnl, pct:+tx.total>0?_bpnl/(+tx.total):0};
+        }
         html+='<div class="tx-details">' +
           '<div><div class="tx-detail-label">股數</div><div class="tx-detail-value">'+formatShares(tx.shares)+'</div></div>' +
-          '<div><div class="tx-detail-label">單價</div><div class="tx-detail-value">$'+fn(tx.price,2)+'</div></div>' +
-          '<div><div class="tx-detail-label">'+(tx.type==='賣出'?'實收金額':'總成本')+'</div><div class="tx-detail-value">'+fc(tx.total)+'</div></div>' +
+          '<div><div class="tx-detail-label">單價</div><div class="tx-detail-value">$'+fn(tx.price,2)+'</div>' +
+            (buyCmp?'<div class="'+pcls(buyCmp.diff)+'" style="font-size:11px;font-family:monospace;margin-top:2px">'+(buyCmp.diff>0?'+':buyCmp.diff<0?'-':'')+'$'+fn(Math.abs(buyCmp.diff),2)+' ('+fp(buyCmp.dpct)+')</div>':'') +
+          '</div>' +
+          '<div><div class="tx-detail-label">'+(tx.type==='賣出'?'實收金額':'總成本')+'</div><div class="tx-detail-value">'+fc(tx.total)+'</div>' +
+            (buyCmp?'<div class="'+pcls(buyCmp.pnl)+'" style="font-size:11px;font-family:monospace;margin-top:2px">'+ps(buyCmp.pnl)+fc(buyCmp.pnl)+' ('+fp(buyCmp.pct)+')</div>':'') +
+          '</div>' +
         '</div>' +
         (tx.type==='賣出'&&tx.sellCost?'<div class="tx-fees">使用成本：$'+fn(tx.sellCost,2)+'/股'+(tx.sellLots&&tx.sellLots.length?' ✦ 批次指定（'+tx.sellLots.length+'筆）':'')+'</div>':'');
         if (sellPnL) {
