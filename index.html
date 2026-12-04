@@ -39,6 +39,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,sans-seri
 .header-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .header h1{font-size:22px;font-weight:800}
 .header-sub{font-size:12px;color:var(--text2);margin-top:2px}
+.quote-refresh-btn{background:none;border:none;padding:0 2px;margin-top:2px;font-size:13px;line-height:1;cursor:pointer;color:var(--text2);flex-shrink:0}
+.quote-refresh-btn.loading{animation:spin 1s linear infinite;cursor:default;opacity:.6}
 .btn-icon{width:38px;height:38px;border-radius:12px;background:var(--bg3);border:1px solid var(--border);color:var(--text);font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 /* ── Tab Nav in header ── */
 .tab-nav{display:flex;gap:4px}
@@ -336,7 +338,7 @@ textarea.input{height:72px;resize:none}
             <button class="mf-btn" data-market="基金">📦 基金</button>
           </div>
         </div>
-        <div class="header-sub" id="header-sub"></div><div style="font-size:10px;color:var(--text3);margin-top:1px;opacity:0.6">v56d1</div>
+        <div style="display:flex;align-items:center;gap:6px;min-width:0"><div class="header-sub" id="header-sub"></div><button class="quote-refresh-btn" id="quote-refresh-btn" title="重新抓取現價" aria-label="重新抓取現價">🔄</button></div><div style="font-size:10px;color:var(--text3);margin-top:1px;opacity:0.6">v56e1</div>
       </div>
       <button class="btn-icon" id="header-action-btn">＋</button>
     </div>
@@ -1397,7 +1399,25 @@ function showQuoteStatus(quoteStocks, retryScheduled) {
   if (cached.length) parts.push(cached.length + ' 檔沿用舊報價');
   if (unavailable) parts.push(unavailable + ' 檔無可用報價');
   if (proxyRateLimited) parts.push(retryScheduled ? 'proxy 限流，約 1 分鐘後自動重試' : 'proxy 限流');
-  el.textContent = '價格已更新 ' + updated + '/' + quoteStocks.length + ' ・ ' + parts.join(' ・ ');
+  el.textContent = '價格已更新 ' + updated + '/' + quoteStocks.length + ' ・ ' + parts.join(' ・ ') + ' ・ ' + now;
+}
+
+// ── 手動更新報價（header 的 🔄） ─────────────────────────────
+var quotesInFlight = false;
+function setQuoteBusy(busy) {
+  quotesInFlight = busy;
+  const btn = document.getElementById('quote-refresh-btn');
+  if (btn) { btn.classList.toggle('loading', busy); btn.disabled = busy; }
+}
+function manualRefreshQuotes() {
+  if (quotesInFlight) return;
+  // jina 剛被限流（斷路器 60 秒冷卻中）：現在按也只會全部失敗，先告訴使用者要等多久
+  const wait = Math.ceil(((proxyDownUntil['jina'] || 0) - Date.now()) / 1000);
+  if (wait > 0) {
+    document.getElementById('header-sub').textContent = 'proxy 限流中，約 ' + wait + ' 秒後可再更新';
+    return;
+  }
+  fetchAllPrices();
 }
 
 function rerenderAfterQuotes() {
@@ -1408,12 +1428,14 @@ function rerenderAfterQuotes() {
 
 var priceRetryTimer = null;
 async function fetchAllPrices() {
+  if (quotesInFlight) return; // 已在抓：不要重複送請求（proxy 每分鐘只有 20 次）
   document.getElementById('header-sub').textContent = '更新價格中…';
   if (priceRetryTimer) { clearTimeout(priceRetryTimer); priceRetryTimer = null; }
   priceFetchStatus = {};
   proxyRateLimited = false;
   const quoteStocks = stocks.filter(needsLiveQuote);
-  await fetchQuotesFor(quoteStocks, true);
+  setQuoteBusy(true);
+  try { await fetchQuotesFor(quoteStocks, true); } finally { setQuoteBusy(false); }
   saveLocalCache();
   // 被限流：等 proxy 的 1 分鐘視窗過去，自動只重抓失敗的那幾檔（只重試一次）
   const failed = quoteStocks.filter(st => !isQuoteFresh(st));
@@ -1423,12 +1445,15 @@ async function fetchAllPrices() {
   if (willRetry) {
     priceRetryTimer = setTimeout(async function(){
       priceRetryTimer = null;
+      if (quotesInFlight) return;
       proxyDownUntil = {};
       proxyRateLimited = false;
       // 期間資料可能已重新同步（stocks 換成新物件），所以用 id 對應
       const failedIds = new Set(failed.map(st => st.id));
       const retryList = stocks.filter(st => failedIds.has(st.id) && needsLiveQuote(st));
-      await fetchQuotesFor(retryList, !usdRate);
+      document.getElementById('header-sub').textContent = '重新抓取 ' + retryList.length + ' 檔…';
+      setQuoteBusy(true);
+      try { await fetchQuotesFor(retryList, !usdRate); } finally { setQuoteBusy(false); }
       saveLocalCache();
       showQuoteStatus(stocks.filter(needsLiveQuote), false);
       rerenderAfterQuotes();
@@ -4369,6 +4394,7 @@ document.querySelectorAll('.tab-btn').forEach(function(btn){
 });
 
 (document.getElementById('header-action-btn')||{addEventListener:function(){}} ).addEventListener('click', openAddStock);
+document.getElementById('quote-refresh-btn').addEventListener('click', manualRefreshQuotes);
 (document.getElementById('btn-submit-stock')||{addEventListener:function(){}} ).addEventListener('click', submitAddStock);
 (document.getElementById('btn-cancel-stock')||{addEventListener:function(){}} ).addEventListener('click', function(){ document.getElementById('m-stock').classList.remove('open'); });
 (document.getElementById('btn-back')||{addEventListener:function(){}} ).addEventListener('click', closeDetail);
